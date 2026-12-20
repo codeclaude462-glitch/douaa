@@ -1,539 +1,115 @@
-
+/* script.js — scene, shaders, timeline and UI. Needs THREE (r128, loaded in index.html) and buildBouquet (bouquet.js).
+   Timeline (seconds after pressing the button):
+   0–3.5 stars · 1.5–6.5 particles gather into the funnel · 6.5–15 roses/ribbon/leaves bloom
+   2–17 camera glides closer · 15.2 name · 17.4 message · 19.5 replay button */
 (() => {
-  "use strict";
+  'use strict';
+  const $ = s => document.querySelector(s), app = $('.app'), cv = $('#gl'), txt = $('.text');
+  const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
+  const seg = (t, a, b) => clamp((t - a) / (b - a));
+  const ease = x => x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
 
-  const canvas = document.getElementById("flowerCanvas");
-  const ctx = canvas.getContext("2d");
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas: cv, antialias: false, powerPreference: 'high-performance' }); }
+  catch (e) { app.classList.add('nogl'); return; }
 
-  const welcome = document.getElementById("welcome");
-  const girlName = document.getElementById("girlName");
-  const loveCard = document.getElementById("loveCard");
-  const hint = document.getElementById("bottomCaption");
+  // adaptive quality: fewer particles + lower pixel ratio on phones / weak devices
+  const mobile = /Android|iPhone|iPad|Mobi/i.test(navigator.userAgent) || innerWidth < 700;
+  const low = (navigator.hardwareConcurrency || 4) <= 4 || (navigator.deviceMemory || 4) <= 3;
+  const K = mobile ? (low ? 0.42 : 0.6) : 1;
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, mobile ? 1.75 : 2));
+  renderer.setClearColor(0x000000, 1);
 
-  const startButton = document.getElementById("startButton");
-  const replayButton = document.getElementById("replayButton");
+  const VS = `
+    attribute vec3 aA, aC; attribute vec4 aS; attribute vec2 aZ;
+    uniform float uF, uB, uT, uPx, uSt, uS; varying vec3 vC; varying float vA;
+    float hs(vec3 p){ return fract(sin(dot(p, vec3(12.9898, 78.233, 37.719))) * 43758.5453); }
+    void main(){
+      vec3 p; float a; float tw = .75 + .25 * sin(uT * 2.2 + aS.x * 60.); float m = aZ.y;
+      if (uS > .5) { p = position; a = uSt * tw; }
+      else {
+        float fd = hs(aS.xyz);
+        float e1 = smoothstep(0., 1., clamp(uF * 1.5 - fd * .5, 0., 1.));
+        float e2 = smoothstep(0., 1., clamp(uB * 1.6 - aS.w * .6, 0., 1.));
+        float sw = step(.5, m) * step(m, 1.5);
+        vec3 p0 = (aS.xyz - .5) * vec3(16., 12., 16.);
+        p = mix(p0, aA, e1); p = mix(p, position, e2);
+        float g = (1. - e1) * 5. * aS.x + (1. - e2) * 3.5 * aS.z * sw; float c = cos(g), s = sin(g);
+        p.xz = mat2(c, -s, s, c) * p.xz;
+        p.xz *= 1. + .35 * sin(3.14159 * e2) * sw;
+        a = m < .5 ? min(1., e1 * 3.) : (m < 1.5 ? min(1., e2 * 4.) : mix(.3, 1., e2) * min(1., e1 * 3.));
+        a *= tw;
+      }
+      vec4 mv = modelViewMatrix * vec4(p, 1.);
+      gl_Position = projectionMatrix * mv;
+      gl_PointSize = max(1.4, aZ.x * uPx / -mv.z * (.85 + .3 * tw));
+      vC = aC; vA = a;
+    }`;
+  const FS = `
+    varying vec3 vC; varying float vA;
+    void main(){ float d = length(gl_PointCoord - .5); if (d > .5) discard;
+      float a = 1. - smoothstep(.1, .5, d); gl_FragColor = vec4(vC * (.7 + 1.1 * a), a * vA); }`;
 
-  let width = 0;
-  let height = 0;
-  let pixelRatio = 1;
+  const FOV = 38, TF = Math.tan(FOV * Math.PI / 360);
+  const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(FOV, 1, 0.1, 80);
+  const U = { uF: { value: 0 }, uB: { value: 0 }, uT: { value: 0 }, uPx: { value: 1 }, uSt: { value: 0 } };
 
-  let particles = [];
-  let stars = [];
-
-  let progress = 0;
-  let animationStarted = false;
-  let animationFrame = null;
-
-  const random = (min, max) =>
-    min + Math.random() * (max - min);
-
-  const clamp = (value, min, max) =>
-    Math.max(min, Math.min(max, value));
-
-  const colors = {
-    pink: "#f5a2c4",
-    lightPink: "#ffd8e7",
-    white: "#fff0e6",
-    gold: "#f5dda1",
-    green: "#aab99b"
+  const points = (d, star) => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(d.B, 3));
+    g.setAttribute('aA', new THREE.BufferAttribute(d.A, 3));
+    g.setAttribute('aC', new THREE.BufferAttribute(d.C, 3));
+    g.setAttribute('aS', new THREE.BufferAttribute(d.S, 4));
+    g.setAttribute('aZ', new THREE.BufferAttribute(d.Z, 2));
+    const m = new THREE.ShaderMaterial({
+      uniforms: Object.assign({ uS: { value: star ? 1 : 0 } }, U), vertexShader: VS, fragmentShader: FS,
+      transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending
+    });
+    const p = new THREE.Points(g, m); p.frustumCulled = false; return p;
   };
 
-  // Create a glowing particle.
-  function addParticle(x, y, color, type = "flower") {
-    particles.push({
-      x,
-      y,
-      color,
-      type,
+  const D = buildBouquet(K), rig = new THREE.Group();
+  rig.add(points(D.main, 0));
+  const orbits = D.rings.map((r, i) => {
+    const g = new THREE.Group(), p = points(r, 0);
+    g.rotation.set(i ? 0.5 : -0.38, 0, i ? -0.3 : 0.22); g.position.y = 0.9; g.add(p); rig.add(g); return p;
+  });
+  scene.add(rig, points(D.stars, 1));
 
-      size: random(0.65, 1.35),
-      phase: random(0, Math.PI * 2),
+  let W = 1, H = 1, txtH = 0;
+  const resize = () => {
+    W = app.clientWidth; H = app.clientHeight; txtH = txt.offsetHeight + 6;
+    renderer.setSize(W, H, false); cam.aspect = W / H; cam.updateProjectionMatrix();
+    U.uPx.value = renderer.domElement.height / (2 * TF);
+  };
+  addEventListener('resize', resize);
+  addEventListener('orientationchange', () => setTimeout(resize, 250));
+  if (document.fonts) document.fonts.ready.then(resize);
+  resize();
 
-      targetX: x,
-      targetY: y,
+  let t = 0, ts = 0, run = false, last = performance.now(), flags = {};
+  const show = (c, at) => { if (t > at && !flags[c]) { flags[c] = 1; app.classList.add(c); } };
 
-      startX: 0,
-      startY: 0
-    });
+  function tick(now) {
+    requestAnimationFrame(tick);
+    const dt = Math.min(0.05, (now - last) / 1000); last = now; ts += dt; if (run) t += dt;
+    U.uT.value = ts;
+    U.uSt.value = Math.max(0.22 * seg(ts, 0, 3), seg(t, 0, 3.5));
+    U.uF.value = seg(t, 1.5, 6.5); U.uB.value = seg(t, 6.5, 15);
+    // the bouquet is fitted into the area above the text block, so nothing ever overlaps
+    const regH = H - ease(seg(t, 15, 16.8)) * txtH;
+    let d = Math.max(8.3 * H / regH / (2 * TF), 6.4 / (2 * TF * cam.aspect));
+    d *= 1 + 0.5 * (1 - ease(seg(t, 2, 17)));
+    cam.position.set(0, 0, d);
+    rig.position.y = (1 - regH / H) * d * TF - 0.2 + Math.sin(ts * 0.9) * 0.06;
+    rig.rotation.y = 0.3 * Math.sin(ts * 0.38) + (1 - ease(seg(t, 1.5, 10))) * 2.6;
+    orbits.forEach((o, i) => { o.rotation.y += dt * (i ? -0.55 : 0.7); });
+    show('show-name', 15.2); show('show-msg', 17.4); show('show-re', 19.5);
+    renderer.render(scene, cam);
   }
 
-  // Draw a flower using multiple dotted petal layers.
-  function createRose(centerX, centerY, radius, phase) {
-    const layers = 5;
-
-    for (let layer = 0; layer < layers; layer++) {
-      const scale = 1 - layer * 0.145;
-
-      const count = 6;
-
-      for (let angleIndex = 0; angleIndex < count; angleIndex++) {
-        const angle =
-          (angleIndex / count) * Math.PI * 2 +
-          phase +
-          layer * 0.22;
-
-        for (let step = 0; step < 110; step++) {
-          const t = (step / 110) * Math.PI * 2;
-
-          const petalShape =
-            0.69 + 0.31 * Math.cos(5 * t);
-
-          const r =
-            radius *
-            scale *
-            petalShape;
-
-          const x =
-            centerX +
-            Math.cos(angle + t) * r;
-
-          const y =
-            centerY +
-            Math.sin(angle + t) * r * 0.82;
-
-          const color =
-            layer % 2 === 0
-              ? "pink"
-              : "white";
-
-          addParticle(x, y, color);
-        }
-      }
-    }
-
-    // Glowing center.
-    for (let ring = 1; ring <= 4; ring++) {
-      const r = ring * radius * 0.055;
-
-      for (let i = 0; i < 28; i++) {
-        const a = (i / 28) * Math.PI * 2;
-
-        addParticle(
-          centerX + Math.cos(a) * r,
-          centerY + Math.sin(a) * r,
-          "gold"
-        );
-      }
-    }
-
-    // Tiny center sparkle.
-    for (let i = 0; i < 18; i++) {
-      addParticle(
-        centerX + random(-3, 3),
-        centerY + random(-3, 3),
-        "white"
-      );
-    }
-  }
-
-  // Create the complete bouquet.
-  function createBouquet() {
-    particles = [];
-
-    const cx = width / 2;
-    const bouquetY = height * 0.405;
-
-    const scale = Math.min(
-      width / 390,
-      height / 760,
-      1.1
-    );
-
-    // Seven roses arranged as a real bouquet.
-    const roses = [
-      { x: -0.22, y: -0.10, size: 35 },
-      { x: -0.07, y: -0.20, size: 37 },
-      { x:  0.13, y: -0.17, size: 35 },
-      { x:  0.27, y: -0.04, size: 32 },
-      { x: -0.27, y:  0.09, size: 32 },
-      { x: -0.07, y:  0.07, size: 38 },
-      { x:  0.17, y:  0.10, size: 34 }
-    ];
-
-    roses.forEach((rose, index) => {
-      const x =
-        cx + rose.x * width * 0.72;
-
-      const y =
-        bouquetY + rose.y * height * 0.53;
-
-      createRose(
-        x,
-        y,
-        rose.size * scale,
-        index * 0.37
-      );
-    });
-
-    // Leaves and stems.
-    for (let i = 0; i < 180; i++) {
-      const t = random(0, 1);
-
-      const x =
-        cx + random(-42, 42) * scale;
-
-      const y =
-        bouquetY + (35 + t * 125) * scale;
-
-      addParticle(x, y, "green", "stem");
-    }
-
-    // Dotted wrapper cone.
-    for (let row = 0; row < 78; row++) {
-      const t = row / 77;
-
-      for (let col = 0; col < 32; col++) {
-        const u = col / 31;
-
-        const spread =
-          (22 + 105 * t) * scale;
-
-        const x =
-          cx + (u - 0.5) * spread;
-
-        const y =
-          bouquetY + (105 + t * 130) * scale;
-
-        addParticle(x, y, "gold", "wrapper");
-      }
-    }
-
-    // Golden bow loops.
-    for (const side of [-1, 1]) {
-      for (
-        let angle = 0;
-        angle < Math.PI * 2;
-        angle += 0.025
-      ) {
-        const x =
-          cx +
-          side *
-          (15 + 38 * Math.sin(angle)) *
-          scale;
-
-        const y =
-          bouquetY +
-          125 * scale +
-          Math.cos(angle) * 17 * scale;
-
-        addParticle(x, y, "gold", "bow");
-      }
-    }
-
-    // Ribbon tails.
-    for (const side of [-1, 1]) {
-      for (let t = 0; t <= 1; t += 0.008) {
-        const x =
-          cx +
-          side *
-          (8 + 36 * t + 10 * Math.sin(t * 4)) *
-          scale;
-
-        const y =
-          bouquetY +
-          (143 + 72 * t) * scale;
-
-        addParticle(x, y, "gold", "bow");
-      }
-    }
-
-    // Every particle starts in a narrow funnel.
-    particles.forEach(particle => {
-      const dx = particle.targetX - cx;
-      const dy = particle.targetY - bouquetY;
-
-      particle.startX =
-        cx + dx * 0.18;
-
-      particle.startY =
-        bouquetY + dy * 0.63;
-    });
-  }
-
-  // Create the background stars.
-  function createStars() {
-    stars = [];
-
-    const total = Math.floor(
-      (width * height) / 5200
-    );
-
-    for (let i = 0; i < total; i++) {
-      stars.push({
-        x: random(0, width),
-        y: random(0, height),
-
-        size: random(0.4, 1.5),
-        phase: random(0, 7),
-        speed: random(0.7, 2)
-      });
-    }
-  }
-
-  // Resize canvas correctly on mobile and desktop.
-  function resizeCanvas() {
-    width = window.innerWidth;
-    height = window.innerHeight;
-
-    pixelRatio = Math.min(
-      window.devicePixelRatio || 1,
-      2
-    );
-
-    canvas.width = width * pixelRatio;
-    canvas.height = height * pixelRatio;
-
-    ctx.setTransform(
-      pixelRatio,
-      0,
-      0,
-      pixelRatio,
-      0,
-      0
-    );
-
-    createStars();
-    createBouquet();
-  }
-
-  // Draw background stars.
-  function drawStars(time) {
-    stars.forEach(star => {
-      const opacity =
-        0.25 +
-        0.65 *
-        (
-          0.5 +
-          0.5 *
-          Math.sin(time * star.speed + star.phase)
-        );
-
-      ctx.globalAlpha = opacity;
-      ctx.fillStyle = "#ffffff";
-
-      ctx.beginPath();
-
-      ctx.arc(
-        star.x,
-        star.y,
-        star.size,
-        0,
-        Math.PI * 2
-      );
-
-      ctx.fill();
-    });
-
-    ctx.globalAlpha = 1;
-  }
-
-  // Draw small decorative sparkles.
-  function drawSparkles(time) {
-    const cx = width / 2;
-    const cy = height * 0.405;
-
-    for (let i = 0; i < 9; i++) {
-      const angle =
-        time * 0.35 +
-        i * Math.PI * 2 / 9;
-
-      const x =
-        cx +
-        Math.cos(angle) *
-        Math.min(width * 0.36, 140);
-
-      const y =
-        cy +
-        Math.sin(angle) *
-        Math.min(height * 0.15, 110);
-
-      ctx.save();
-
-      ctx.translate(x, y);
-      ctx.rotate(angle);
-
-      ctx.strokeStyle = "#ffe6c4";
-      ctx.lineWidth = 1;
-
-      ctx.globalAlpha = 0.65;
-
-      ctx.beginPath();
-      ctx.moveTo(-4, 0);
-      ctx.lineTo(4, 0);
-
-      ctx.moveTo(0, -4);
-      ctx.lineTo(0, 4);
-
-      ctx.stroke();
-
-      ctx.restore();
-    }
-  }
-
-  // Render all particles.
-  function drawParticles(time) {
-    const ease =
-      1 - Math.pow(1 - progress, 3);
-
-    particles.forEach(particle => {
-      let delay = 0;
-
-      if (particle.type === "flower") {
-        delay = 0.12;
-      }
-
-      if (particle.type === "bow") {
-        delay = 0.42;
-      }
-
-      const localProgress = clamp(
-        (ease - delay) / (1 - delay),
-        0,
-        1
-      );
-
-      const x =
-        particle.startX +
-        (
-          particle.targetX -
-          particle.startX
-        ) * localProgress;
-
-      const y =
-        particle.startY +
-        (
-          particle.targetY -
-          particle.startY
-        ) * localProgress;
-
-      const movementX =
-        Math.sin(time * 1.4 + particle.phase) *
-        0.85;
-
-      const movementY =
-        Math.cos(time * 1.2 + particle.phase) *
-        0.85;
-
-      const twinkle =
-        0.7 +
-        0.3 *
-        Math.sin(time * 2 + particle.phase);
-
-      const color =
-        colors[particle.color];
-
-      ctx.globalAlpha = twinkle;
-
-      ctx.fillStyle = color;
-      ctx.shadowColor = color;
-      ctx.shadowBlur = 3;
-
-      ctx.beginPath();
-
-      ctx.arc(
-        x + movementX,
-        y + movementY,
-        particle.size,
-        0,
-        Math.PI * 2
-      );
-
-      ctx.fill();
-    });
-
-    ctx.shadowBlur = 0;
-    ctx.globalAlpha = 1;
-  }
-
-  // Main animation loop.
-  function animate() {
-    const time = performance.now() / 1000;
-
-    ctx.clearRect(0, 0, width, height);
-
-    drawStars(time);
-
-    drawParticles(time);
-
-    if (progress > 0.35) {
-      drawSparkles(time);
-    }
-
-    animationFrame = requestAnimationFrame(animate);
-  }
-
-  // Start the flower animation.
-  function startExperience() {
-    if (animationStarted) return;
-
-    animationStarted = true;
-
-    welcome.classList.add("hide");
-
-    hint.style.opacity = "0";
-
-    progress = 0;
-
-    const startTime = performance.now();
-    const duration = 4200;
-
-    function bloom(currentTime) {
-      progress = clamp(
-        (currentTime - startTime) / duration,
-        0,
-        1
-      );
-
-      if (progress < 1) {
-        requestAnimationFrame(bloom);
-      }
-    }
-
-    requestAnimationFrame(bloom);
-
-    // Her name appears after the bouquet forms.
-    setTimeout(() => {
-      girlName.classList.add("show");
-    }, 3300);
-
-    // The message appears separately.
-    setTimeout(() => {
-      loveCard.classList.add("show");
-    }, 5100);
-  }
-
-  // Reset the complete experience.
-  function replayExperience() {
-    loveCard.classList.remove("show");
-    girlName.classList.remove("show");
-
-    animationStarted = false;
-    progress = 0;
-
-    setTimeout(() => {
-      welcome.classList.remove("hide");
-      hint.style.opacity = "0.7";
-    }, 650);
-  }
-
-  startButton.addEventListener(
-    "click",
-    startExperience
-  );
-
-  replayButton.addEventListener(
-    "click",
-    replayExperience
-  );
-
-  window.addEventListener(
-    "resize",
-    resizeCanvas
-  );
-
-  // Initialize.
-  resizeCanvas();
-
-  animationFrame = requestAnimationFrame(animate);
-
+  const reset = () => { t = 0; flags = {}; app.classList.remove('show-name', 'show-msg', 'show-re'); };
+  $('#start').addEventListener('click', () => { reset(); run = true; app.classList.add('started'); });
+  $('#replay').addEventListener('click', () => { reset(); run = true; });
+  requestAnimationFrame(tick);
 })();
