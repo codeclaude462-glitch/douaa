@@ -1,68 +1,539 @@
-(()=>{
-const canvas=document.getElementById('art'),ctx=canvas.getContext('2d');
-const intro=document.getElementById('intro'),name=document.getElementById('name'),letter=document.getElementById('letter'),hint=document.getElementById('hint');
-let W=0,H=0,D=1,progress=0,stars=[],dots=[],pointer={x:0,y:0},raf;
-const rand=(a,b)=>a+Math.random()*(b-a),clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
-function resize(){
- W=innerWidth;H=innerHeight;D=Math.min(devicePixelRatio||1,2);
- canvas.width=W*D;canvas.height=H*D;ctx.setTransform(D,0,0,D,0,0);
- const cx=W/2,cy=H*.405,s=Math.min(W/390,H/760,1.1);dots=[];
- stars=Array.from({length:Math.floor(W*H/7500)},()=>({x:rand(0,W),y:rand(0,H),r:rand(.4,1.1),p:rand(0,7)}));
- function add(x,y,c,kind='rose'){dots.push({x,y,c,kind,r:rand(.55,1.25),p:rand(0,7)});}
- // Seven distinct layered flowers with filled spiral centers.
- const flowers=[[-.23,-.055],[-.08,-.15],[.13,-.14],[.27,-.045],[-.25,.11],[-.04,.08],[.19,.10]];
- flowers.forEach(([ox,oy],idx)=>{
-  const x=cx+ox*W*.7,y=cy+oy*H*.62,rx=34*s,ry=31*s;
-  for(let layer=0;layer<4;layer++){
-   const petals=6,sc=1-layer*.19;
-   for(let k=0;k<petals;k++)for(let j=0;j<54;j++){
-    const t=j/53*Math.PI*2,a=k*Math.PI*2/petals+layer*.35;
-    const r=(.52+.48*Math.cos(t))*sc;
-    add(x+Math.cos(a+t)*rx*r,y+Math.sin(a+t)*ry*r*.82,(layer%2?'pink':'ivory'));
-   }
+
+(() => {
+  "use strict";
+
+  const canvas = document.getElementById("flowerCanvas");
+  const ctx = canvas.getContext("2d");
+
+  const welcome = document.getElementById("welcome");
+  const girlName = document.getElementById("girlName");
+  const loveCard = document.getElementById("loveCard");
+  const hint = document.getElementById("bottomCaption");
+
+  const startButton = document.getElementById("startButton");
+  const replayButton = document.getElementById("replayButton");
+
+  let width = 0;
+  let height = 0;
+  let pixelRatio = 1;
+
+  let particles = [];
+  let stars = [];
+
+  let progress = 0;
+  let animationStarted = false;
+  let animationFrame = null;
+
+  const random = (min, max) =>
+    min + Math.random() * (max - min);
+
+  const clamp = (value, min, max) =>
+    Math.max(min, Math.min(max, value));
+
+  const colors = {
+    pink: "#f5a2c4",
+    lightPink: "#ffd8e7",
+    white: "#fff0e6",
+    gold: "#f5dda1",
+    green: "#aab99b"
+  };
+
+  // Create a glowing particle.
+  function addParticle(x, y, color, type = "flower") {
+    particles.push({
+      x,
+      y,
+      color,
+      type,
+
+      size: random(0.65, 1.35),
+      phase: random(0, Math.PI * 2),
+
+      targetX: x,
+      targetY: y,
+
+      startX: 0,
+      startY: 0
+    });
   }
-  for(let q=0;q<34;q++){let a=q/34*Math.PI*2;add(x+Math.cos(a)*4*s,y+Math.sin(a)*4*s,'gold')}
- });
- // Stems converge into the ribbon.
- for(let i=0;i<115;i++){let t=i/114;add(cx+rand(-34,34)*s,cy+rand(25,130)*s,'green','stem')}
- // Dotted wrapping paper cone.
- for(let row=0;row<65;row++)for(let j=0;j<29;j++){
-  let t=row/64,u=j/28;add(cx+(u-.5)*(25+95*t)*s,cy+125*t*s,'gold','wrap');
- }
- // Bow loops and hanging ribbon.
- for(let side of [-1,1]){
-  for(let t=0;t<Math.PI*2;t+=.04)add(cx+side*(15+36*Math.sin(t))*s,cy+130*s+Math.cos(t)*15*s,'gold','bow');
-  for(let t=0;t<=1;t+=.012)add(cx+side*(8+34*t+10*Math.sin(t*4))*s,cy+(143+62*t)*s,'gold','bow');
- }
- dots.forEach(p=>{let dx=p.x-cx,dy=p.y-cy;p.fx=cx+dx*.2;p.fy=cy+dy*.66;p.tx=p.x;p.ty=p.y});
-}
-function draw(){
- ctx.clearRect(0,0,W,H);let now=performance.now()*.001,cx=W/2;
- stars.forEach(p=>{ctx.globalAlpha=.25+.5*(.5+.5*Math.sin(now+p.p));ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(p.x,p.y,p.r,0,7);ctx.fill()});
- dots.forEach(p=>{
-  let e=1-Math.pow(1-progress,3),delay=p.kind==='rose'?.12:p.kind==='bow'?.4:0,k=clamp((e-delay)/(1-delay),0,1);
-  let x=p.fx+(p.tx-p.fx)*k+Math.sin(now*1.3+p.p)*.8+(pointer.x-W/2)*.004;
-  let y=p.fy+(p.ty-p.fy)*k+Math.cos(now*1.2+p.p)*.7+(pointer.y-H/2)*.004;
-  let c=p.c==='pink'?'#f3a0c2':p.c==='ivory'?'#fff0e5':p.c==='green'?'#b1b99a':'#f2d99c';
-  ctx.globalAlpha=.6+.4*Math.sin(now*2+p.p);ctx.fillStyle=c;ctx.shadowColor=c;ctx.shadowBlur=3;
-  ctx.beginPath();ctx.arc(x,y,p.r,0,7);ctx.fill();
- });
- ctx.shadowBlur=0;ctx.globalAlpha=1;
- if(progress>.3)for(let i=0;i<9;i++){let a=now*.38+i*Math.PI*2/9,x=cx+Math.cos(a)*Math.min(W*.34,135),y=H*.4+Math.sin(a)*Math.min(H*.15,110);ctx.fillStyle='#ffe7c9';ctx.globalAlpha=.8;ctx.fillRect(x-2,y,4,1);ctx.fillRect(x,y-2,1,4)}
- ctx.globalAlpha=1;raf=requestAnimationFrame(draw);
-}
-function openGift(){
- intro.classList.add('hide');hint.style.opacity=0;progress=0;let start=performance.now();
- function bloom(t){progress=clamp((t-start)/2800,0,1);if(progress<1)requestAnimationFrame(bloom)}
- requestAnimationFrame(bloom);
- setTimeout(()=>name.classList.add('show'),1900);
- setTimeout(()=>letter.classList.add('show'),4300);
-}
-document.getElementById('openGift').addEventListener('click',openGift);
-document.getElementById('again').addEventListener('click',()=>{
- letter.classList.remove('show');name.classList.remove('show');
- setTimeout(()=>{intro.classList.remove('hide');hint.style.opacity=1;progress=0},500);
-});
-addEventListener('pointermove',e=>{pointer.x=e.clientX;pointer.y=e.clientY});
-addEventListener('resize',resize);resize();requestAnimationFrame(draw);
+
+  // Draw a flower using multiple dotted petal layers.
+  function createRose(centerX, centerY, radius, phase) {
+    const layers = 5;
+
+    for (let layer = 0; layer < layers; layer++) {
+      const scale = 1 - layer * 0.145;
+
+      const count = 6;
+
+      for (let angleIndex = 0; angleIndex < count; angleIndex++) {
+        const angle =
+          (angleIndex / count) * Math.PI * 2 +
+          phase +
+          layer * 0.22;
+
+        for (let step = 0; step < 110; step++) {
+          const t = (step / 110) * Math.PI * 2;
+
+          const petalShape =
+            0.69 + 0.31 * Math.cos(5 * t);
+
+          const r =
+            radius *
+            scale *
+            petalShape;
+
+          const x =
+            centerX +
+            Math.cos(angle + t) * r;
+
+          const y =
+            centerY +
+            Math.sin(angle + t) * r * 0.82;
+
+          const color =
+            layer % 2 === 0
+              ? "pink"
+              : "white";
+
+          addParticle(x, y, color);
+        }
+      }
+    }
+
+    // Glowing center.
+    for (let ring = 1; ring <= 4; ring++) {
+      const r = ring * radius * 0.055;
+
+      for (let i = 0; i < 28; i++) {
+        const a = (i / 28) * Math.PI * 2;
+
+        addParticle(
+          centerX + Math.cos(a) * r,
+          centerY + Math.sin(a) * r,
+          "gold"
+        );
+      }
+    }
+
+    // Tiny center sparkle.
+    for (let i = 0; i < 18; i++) {
+      addParticle(
+        centerX + random(-3, 3),
+        centerY + random(-3, 3),
+        "white"
+      );
+    }
+  }
+
+  // Create the complete bouquet.
+  function createBouquet() {
+    particles = [];
+
+    const cx = width / 2;
+    const bouquetY = height * 0.405;
+
+    const scale = Math.min(
+      width / 390,
+      height / 760,
+      1.1
+    );
+
+    // Seven roses arranged as a real bouquet.
+    const roses = [
+      { x: -0.22, y: -0.10, size: 35 },
+      { x: -0.07, y: -0.20, size: 37 },
+      { x:  0.13, y: -0.17, size: 35 },
+      { x:  0.27, y: -0.04, size: 32 },
+      { x: -0.27, y:  0.09, size: 32 },
+      { x: -0.07, y:  0.07, size: 38 },
+      { x:  0.17, y:  0.10, size: 34 }
+    ];
+
+    roses.forEach((rose, index) => {
+      const x =
+        cx + rose.x * width * 0.72;
+
+      const y =
+        bouquetY + rose.y * height * 0.53;
+
+      createRose(
+        x,
+        y,
+        rose.size * scale,
+        index * 0.37
+      );
+    });
+
+    // Leaves and stems.
+    for (let i = 0; i < 180; i++) {
+      const t = random(0, 1);
+
+      const x =
+        cx + random(-42, 42) * scale;
+
+      const y =
+        bouquetY + (35 + t * 125) * scale;
+
+      addParticle(x, y, "green", "stem");
+    }
+
+    // Dotted wrapper cone.
+    for (let row = 0; row < 78; row++) {
+      const t = row / 77;
+
+      for (let col = 0; col < 32; col++) {
+        const u = col / 31;
+
+        const spread =
+          (22 + 105 * t) * scale;
+
+        const x =
+          cx + (u - 0.5) * spread;
+
+        const y =
+          bouquetY + (105 + t * 130) * scale;
+
+        addParticle(x, y, "gold", "wrapper");
+      }
+    }
+
+    // Golden bow loops.
+    for (const side of [-1, 1]) {
+      for (
+        let angle = 0;
+        angle < Math.PI * 2;
+        angle += 0.025
+      ) {
+        const x =
+          cx +
+          side *
+          (15 + 38 * Math.sin(angle)) *
+          scale;
+
+        const y =
+          bouquetY +
+          125 * scale +
+          Math.cos(angle) * 17 * scale;
+
+        addParticle(x, y, "gold", "bow");
+      }
+    }
+
+    // Ribbon tails.
+    for (const side of [-1, 1]) {
+      for (let t = 0; t <= 1; t += 0.008) {
+        const x =
+          cx +
+          side *
+          (8 + 36 * t + 10 * Math.sin(t * 4)) *
+          scale;
+
+        const y =
+          bouquetY +
+          (143 + 72 * t) * scale;
+
+        addParticle(x, y, "gold", "bow");
+      }
+    }
+
+    // Every particle starts in a narrow funnel.
+    particles.forEach(particle => {
+      const dx = particle.targetX - cx;
+      const dy = particle.targetY - bouquetY;
+
+      particle.startX =
+        cx + dx * 0.18;
+
+      particle.startY =
+        bouquetY + dy * 0.63;
+    });
+  }
+
+  // Create the background stars.
+  function createStars() {
+    stars = [];
+
+    const total = Math.floor(
+      (width * height) / 5200
+    );
+
+    for (let i = 0; i < total; i++) {
+      stars.push({
+        x: random(0, width),
+        y: random(0, height),
+
+        size: random(0.4, 1.5),
+        phase: random(0, 7),
+        speed: random(0.7, 2)
+      });
+    }
+  }
+
+  // Resize canvas correctly on mobile and desktop.
+  function resizeCanvas() {
+    width = window.innerWidth;
+    height = window.innerHeight;
+
+    pixelRatio = Math.min(
+      window.devicePixelRatio || 1,
+      2
+    );
+
+    canvas.width = width * pixelRatio;
+    canvas.height = height * pixelRatio;
+
+    ctx.setTransform(
+      pixelRatio,
+      0,
+      0,
+      pixelRatio,
+      0,
+      0
+    );
+
+    createStars();
+    createBouquet();
+  }
+
+  // Draw background stars.
+  function drawStars(time) {
+    stars.forEach(star => {
+      const opacity =
+        0.25 +
+        0.65 *
+        (
+          0.5 +
+          0.5 *
+          Math.sin(time * star.speed + star.phase)
+        );
+
+      ctx.globalAlpha = opacity;
+      ctx.fillStyle = "#ffffff";
+
+      ctx.beginPath();
+
+      ctx.arc(
+        star.x,
+        star.y,
+        star.size,
+        0,
+        Math.PI * 2
+      );
+
+      ctx.fill();
+    });
+
+    ctx.globalAlpha = 1;
+  }
+
+  // Draw small decorative sparkles.
+  function drawSparkles(time) {
+    const cx = width / 2;
+    const cy = height * 0.405;
+
+    for (let i = 0; i < 9; i++) {
+      const angle =
+        time * 0.35 +
+        i * Math.PI * 2 / 9;
+
+      const x =
+        cx +
+        Math.cos(angle) *
+        Math.min(width * 0.36, 140);
+
+      const y =
+        cy +
+        Math.sin(angle) *
+        Math.min(height * 0.15, 110);
+
+      ctx.save();
+
+      ctx.translate(x, y);
+      ctx.rotate(angle);
+
+      ctx.strokeStyle = "#ffe6c4";
+      ctx.lineWidth = 1;
+
+      ctx.globalAlpha = 0.65;
+
+      ctx.beginPath();
+      ctx.moveTo(-4, 0);
+      ctx.lineTo(4, 0);
+
+      ctx.moveTo(0, -4);
+      ctx.lineTo(0, 4);
+
+      ctx.stroke();
+
+      ctx.restore();
+    }
+  }
+
+  // Render all particles.
+  function drawParticles(time) {
+    const ease =
+      1 - Math.pow(1 - progress, 3);
+
+    particles.forEach(particle => {
+      let delay = 0;
+
+      if (particle.type === "flower") {
+        delay = 0.12;
+      }
+
+      if (particle.type === "bow") {
+        delay = 0.42;
+      }
+
+      const localProgress = clamp(
+        (ease - delay) / (1 - delay),
+        0,
+        1
+      );
+
+      const x =
+        particle.startX +
+        (
+          particle.targetX -
+          particle.startX
+        ) * localProgress;
+
+      const y =
+        particle.startY +
+        (
+          particle.targetY -
+          particle.startY
+        ) * localProgress;
+
+      const movementX =
+        Math.sin(time * 1.4 + particle.phase) *
+        0.85;
+
+      const movementY =
+        Math.cos(time * 1.2 + particle.phase) *
+        0.85;
+
+      const twinkle =
+        0.7 +
+        0.3 *
+        Math.sin(time * 2 + particle.phase);
+
+      const color =
+        colors[particle.color];
+
+      ctx.globalAlpha = twinkle;
+
+      ctx.fillStyle = color;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 3;
+
+      ctx.beginPath();
+
+      ctx.arc(
+        x + movementX,
+        y + movementY,
+        particle.size,
+        0,
+        Math.PI * 2
+      );
+
+      ctx.fill();
+    });
+
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = 1;
+  }
+
+  // Main animation loop.
+  function animate() {
+    const time = performance.now() / 1000;
+
+    ctx.clearRect(0, 0, width, height);
+
+    drawStars(time);
+
+    drawParticles(time);
+
+    if (progress > 0.35) {
+      drawSparkles(time);
+    }
+
+    animationFrame = requestAnimationFrame(animate);
+  }
+
+  // Start the flower animation.
+  function startExperience() {
+    if (animationStarted) return;
+
+    animationStarted = true;
+
+    welcome.classList.add("hide");
+
+    hint.style.opacity = "0";
+
+    progress = 0;
+
+    const startTime = performance.now();
+    const duration = 4200;
+
+    function bloom(currentTime) {
+      progress = clamp(
+        (currentTime - startTime) / duration,
+        0,
+        1
+      );
+
+      if (progress < 1) {
+        requestAnimationFrame(bloom);
+      }
+    }
+
+    requestAnimationFrame(bloom);
+
+    // Her name appears after the bouquet forms.
+    setTimeout(() => {
+      girlName.classList.add("show");
+    }, 3300);
+
+    // The message appears separately.
+    setTimeout(() => {
+      loveCard.classList.add("show");
+    }, 5100);
+  }
+
+  // Reset the complete experience.
+  function replayExperience() {
+    loveCard.classList.remove("show");
+    girlName.classList.remove("show");
+
+    animationStarted = false;
+    progress = 0;
+
+    setTimeout(() => {
+      welcome.classList.remove("hide");
+      hint.style.opacity = "0.7";
+    }, 650);
+  }
+
+  startButton.addEventListener(
+    "click",
+    startExperience
+  );
+
+  replayButton.addEventListener(
+    "click",
+    replayExperience
+  );
+
+  window.addEventListener(
+    "resize",
+    resizeCanvas
+  );
+
+  // Initialize.
+  resizeCanvas();
+
+  animationFrame = requestAnimationFrame(animate);
+
 })();
